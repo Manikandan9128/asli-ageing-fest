@@ -124,13 +124,30 @@ def test_contacts_reference_live_profile_and_no_self(env):
         == 200
     )
     body = {"contact_id": p["id"], "source": "qr_scan"}
-    assert not a.post("/api/contacts", json=body).json()["already_added"]
-    assert a.post("/api/contacts", json=body).json()["already_added"]
+    r = a.post("/api/contacts", json=body).json()
+    assert r["status"] == "pending" and not r["already_requested"]
+    r = a.post("/api/contacts", json=body).json()
+    assert r["status"] == "pending" and r["already_requested"]
     assert (
         a.post(
             "/api/contacts", json={"contact_id": a.get("/api/auth/me").json()["id"]}
         ).status_code
         == 422
+    )
+    # Not a contact yet, and contact details are withheld until zoya approves.
+    assert not any(
+        x["participant"]["id"] == p["id"] for x in a.get("/api/contacts").json()
+    )
+    aarav_id = a.get("/api/auth/me").json()["id"]
+    z = client("zoya@asli-event.test", "", False)
+    incoming = next(
+        x for x in z.get("/api/contacts/requests").json()
+        if x["participant"]["id"] == aarav_id
+    )
+    assert "email" not in incoming["participant"]
+    assert (
+        z.post("/api/contacts/" + incoming["id"] + "/respond", json={"accept": True}).status_code
+        == 200
     )
     p["phone"] = "+91 98765 43210"
     qr = p["qr_id"]
@@ -141,6 +158,11 @@ def test_contacts_reference_live_profile_and_no_self(env):
     )
     assert contact["participant"]["phone"] == p["phone"]
     assert "qr_id" not in contact["participant"]
+    # The approval is mutual: zoya can now see aarav's contact details too.
+    z_contact = next(
+        x for x in z.get("/api/contacts").json() if x["participant"]["id"] == aarav_id
+    )
+    assert z_contact["participant"]["email"] == "aarav@asli-event.test"
 
 
 def test_deletion_authorized_only_admin(env):
@@ -273,6 +295,55 @@ def test_company_fk_and_exhibitor_company_scope(env):
     assert a.put("/api/companies/" + other["id"], json=other).status_code == 403
 
 
+def test_sponsor_requires_company_and_logs_in(env):
+    admin = client()
+    company = admin.get("/api/companies").json()[0]
+    payload = {
+        "first_name": "New",
+        "last_name": "Sponsor",
+        "email": "newsponsor@asli-event.test",
+        "participant_type": "sponsor",
+        "sponsor_tier": "Gold",
+    }
+    assert admin.post("/api/participants", json=payload).status_code == 422
+    payload["company_id"] = company["id"]
+    r = admin.post("/api/participants", json=payload)
+    assert r.status_code == 200 and r.json()["sponsor_tier"] == "Gold"
+    s = client("newsponsor@asli-event.test", "", False)
+    me = s.get("/api/auth/me").json()
+    assert me["role"] == "sponsor" and me["profile"]["sponsor_tier"] == "Gold"
+    assert s.post("/api/scans", json={"qr_id": "participant:x", "scan_type": "networking"}).status_code in (404, 422)
+
+
+def test_declined_request_can_be_re_requested(env):
+    admin = client()
+    p = person(admin, "zoya@asli-event.test")
+    a = client("aarav@asli-event.test", "", False)
+    aarav_id = a.get("/api/auth/me").json()["id"]
+    body = {"contact_id": p["id"], "source": "manual/add-contact"}
+    a.post("/api/contacts", json=body)
+    z = client("zoya@asli-event.test", "", False)
+    incoming = next(
+        x for x in z.get("/api/contacts/requests").json()
+        if x["participant"]["id"] == aarav_id
+    )
+    assert (
+        z.post("/api/contacts/" + incoming["id"] + "/respond", json={"accept": False}).status_code
+        == 200
+    )
+    # Declined: not visible as a contact, and re-responding is rejected.
+    assert not any(
+        x["participant"]["id"] == p["id"] for x in a.get("/api/contacts").json()
+    )
+    assert (
+        z.post("/api/contacts/" + incoming["id"] + "/respond", json={"accept": True}).status_code
+        == 409
+    )
+    # Aarav can send a fresh request after being declined.
+    r = a.post("/api/contacts", json=body).json()
+    assert r["status"] == "pending" and not r["already_requested"]
+
+
 def test_company_crud_tags_and_validation(env):
     c = client()
     r = c.post(
@@ -342,19 +413,55 @@ def test_database_unique_constraints_hold_under_race(tmp_path, env):
     assert sorted(r.json()["already_processed"] for r in responses) == [False, True]
     engine.dispose()
 
+
 def test_live_search_full_name_email_both_roles(env):
-    admin=client()
-    for query in ['Aarav Mehta','aarav@asli-event.test','  Aarav   Mehta ']:
-        rows=admin.get('/api/people/search',params={'q':query}).json()
-        assert len(rows)==1 and rows[0]['email']=='aarav@asli-event.test'
-    assert admin.get('/api/people/search?q=a').json()==[]
-    assert admin.get('/api/people/search?q=doesnotexist').json()==[]
-    for email in ['aarav@asli-event.test','priya@asli-event.test']:
-        user=client(email,'',False)
-        rows=user.get('/api/people/search?q=Dev%20Kapoor').json()
-        assert len(rows)==1 and 'qr_id' not in rows[0]
-        assert user.post('/api/contacts',json={'contact_id':rows[0]['id'],'source':'manual/add-contact'}).status_code==200
-        assert user.get('/api/people/search',params={'q':email}).json()==[]
-    p=person(admin,'dev@asli-event.test');p['active']=False
-    admin.put('/api/participants/'+p['id'],json=p)
-    assert admin.get('/api/people/search?q=dev@asli-event.test').json()==[]
+    admin = client()
+    for query in ["Aarav Mehta", "aarav@asli-event.test", "  Aarav   Mehta "]:
+        rows = admin.get("/api/people/search", params={"q": query}).json()
+        assert len(rows) == 1 and rows[0]["email"] == "aarav@asli-event.test"
+    assert admin.get("/api/people/search?q=a").json() == []
+    assert admin.get("/api/people/search?q=doesnotexist").json() == []
+    for email in ["aarav@asli-event.test", "priya@asli-event.test"]:
+        user = client(email, "", False)
+        rows = user.get("/api/people/search?q=Dev%20Kapoor").json()
+        assert len(rows) == 1 and "qr_id" not in rows[0]
+        assert (
+            user.post(
+                "/api/contacts",
+                json={"contact_id": rows[0]["id"], "source": "manual/add-contact"},
+            ).status_code
+            == 200
+        )
+        assert user.get("/api/people/search", params={"q": email}).json() == []
+    p = person(admin, "dev@asli-event.test")
+    p["active"] = False
+    admin.put("/api/participants/" + p["id"], json=p)
+    assert admin.get("/api/people/search?q=dev@asli-event.test").json() == []
+
+
+def test_deleted_local_database_reports_service_unavailable(env, tmp_path):
+    database = tmp_path / "deleted.db"
+    engine = create_engine(
+        "sqlite:///" + str(database), connect_args={"check_same_thread": False}
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine, expire_on_commit=False)
+    with factory() as db:
+        seed(db)
+
+    def override():
+        with factory() as db:
+            yield db
+
+    app.dependency_overrides[db_session] = override
+    c = TestClient(app)
+    assert c.get("/api/health").status_code == 200
+    database.unlink()
+    assert c.get("/api/health").status_code == 503
+    response = c.post("/api/auth/login", json={"email": "aarav@asli-event.test"})
+    assert response.status_code == 503
+    assert (
+        response.json()["detail"]
+        == "The event database is unavailable. Please contact the event team."
+    )
+    engine.dispose()

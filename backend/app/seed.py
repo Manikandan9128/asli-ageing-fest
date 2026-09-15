@@ -119,6 +119,22 @@ def seed(db):
         db.add(p)
         db.flush()
         people.append(p)
+    sponsor_company = companies[0]
+    sponsor = Participant(
+        first_name="Sana",
+        last_name="Fernandes",
+        email="sana@asli-event.test",
+        organisation=sponsor_company.company_name,
+        designation="Partnerships Director",
+        participant_type="sponsor",
+        sponsor_tier="Platinum",
+        company_id=sponsor_company.id,
+        booth_number=sponsor_company.booth_number,
+        phone="+91 90000 30001",
+    )
+    db.add(sponsor)
+    db.flush()
+    people.append(sponsor)
     for p in people[:8]:
         db.add(
             Collection(participant_id=p.id, purpose="registration", scanned_by=staff.id)
@@ -127,20 +143,24 @@ def seed(db):
         db.add(Collection(participant_id=p.id, purpose="food", scanned_by=staff.id))
     for p in people[:2]:
         db.add(Collection(participant_id=p.id, purpose="gift", scanned_by=staff.id))
-    for owner, contact in [
-        (0, 1),
-        (0, 10),
-        (10, 0),
-        (11, 1),
-        (12, 3),
-        (13, 4),
-        (16, 5),
-    ]:
+    # Most demo connections are pre-approved so "My Contacts" has data to show;
+    # the last pair is left pending to demonstrate the request/approve flow.
+    connection_pairs = [
+        (0, 1, "accepted"),
+        (0, 10, "accepted"),
+        (10, 0, "accepted"),
+        (11, 1, "accepted"),
+        (12, 3, "accepted"),
+        (13, 4, "accepted"),
+        (16, 5, "pending"),
+    ]
+    for owner, contact, status in connection_pairs:
         db.add(
             Connection(
                 owner_id=people[owner].id,
                 contact_id=people[contact].id,
                 source="qr_scan",
+                status=status,
             )
         )
         db.add(

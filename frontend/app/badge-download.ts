@@ -83,8 +83,6 @@ export async function downloadBadge(
   y += 12;
   c.drawImage(code, 210, y, 480, 480);
   y += 510;
-  text(profile.email, 25);
-  text(profile.phone, 25);
   if (profile.linkedin_url) text(profile.linkedin_url, 21);
   y += 10;
   text("Show this card at registration, food and gifting.", 23);

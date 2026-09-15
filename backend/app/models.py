@@ -49,8 +49,10 @@ class Company(Record, Base):
 class Participant(Record, Base):
     __tablename__ = "participants"
     __table_args__ = (
-        CheckConstraint("participant_type in ('delegate','exhibitor')"),
-        CheckConstraint("participant_type != 'exhibitor' OR company_id IS NOT NULL"),
+        CheckConstraint("participant_type in ('delegate','exhibitor','sponsor')"),
+        CheckConstraint(
+            "participant_type not in ('exhibitor','sponsor') OR company_id IS NOT NULL"
+        ),
     )
     qr_id: Mapped[str] = mapped_column(
         String(60), unique=True, default=lambda: "participant:" + uid()
@@ -68,6 +70,7 @@ class Participant(Record, Base):
     profile_image: Mapped[str] = mapped_column(Text, default="")
     category: Mapped[str] = mapped_column(String(100), default="")
     booth_number: Mapped[str] = mapped_column(String(50), default="")
+    sponsor_tier: Mapped[str] = mapped_column(String(100), default="")
     company_id: Mapped[str | None] = mapped_column(
         ForeignKey("companies.id", ondelete="RESTRICT"), index=True
     )
@@ -128,6 +131,7 @@ class Connection(Record, Base):
     __table_args__ = (
         UniqueConstraint("owner_id", "contact_id"),
         CheckConstraint("owner_id != contact_id"),
+        CheckConstraint("status in ('pending','accepted','declined')"),
     )
     owner_id: Mapped[str] = mapped_column(
         ForeignKey("participants.id", ondelete="CASCADE"), index=True
@@ -136,6 +140,7 @@ class Connection(Record, Base):
         ForeignKey("participants.id", ondelete="CASCADE"), index=True
     )
     source: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
 
 
 class Scan(Record, Base):

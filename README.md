@@ -165,3 +165,11 @@ Live name/email search is available to staff at each counter and to attendees in
 My Badge downloads a complete branded PNG ID card, including the supplied ASLI Ageing Fest Chennai logo, name, role, organisation, contact details, photo/initials and permanent QR.
 
 For fastest public sharing options, see [HOSTING.md](HOSTING.md).
+
+## Starting the local preview together
+
+Open `start-local.command` on this Mac (or run `./start-local.command` in Terminal). It builds the frontend, runs migrations, and starts/checks both services. Keep that terminal open while using the local URL. Existing Python/frontend dependencies are required as described above.
+
+The launcher keeps local data and uploads outside the source checkout: in `work/asli-local-data` in this workspace, otherwise in `.asli-ageing-fest-data` beside the project. Override with `ASLI_LOCAL_DATA=/absolute/path`. It preserves an existing database and migrates an older `backend/asli.db` when present. Empty databases receive fictional demo data. It is a local-demo launcher, not a production deployment command.
+
+Do not delete a database file while its server is running. SQLite may retain the removed file through open connections, so reads continue while login and other writes fail. Back up the data directory before cleanup. Health checks now detect a missing SQLite file, and database operational errors return a controlled service-unavailable response.

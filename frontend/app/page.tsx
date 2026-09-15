@@ -35,31 +35,8 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import { downloadBadge } from "./badge-download";
+import { api } from "./api";
 type Row = Record<string, any>;
-async function api(path: string, method = "GET", body?: unknown) {
-  const r = await fetch("/api" + path, {
-    method,
-    credentials: "same-origin",
-    headers:
-      body instanceof FormData ? {} : { "Content-Type": "application/json" },
-    body:
-      body instanceof FormData
-        ? body
-        : body === undefined
-          ? undefined
-          : JSON.stringify(body),
-  });
-  const data = await r
-    .json()
-    .catch(() => ({ detail: "The server could not complete this request." }));
-  if (!r.ok)
-    throw new Error(
-      typeof data.detail === "string"
-        ? data.detail
-        : JSON.stringify(data.detail),
-    );
-  return data;
-}
 const names: Row = {
   home: "Home",
   exhibitors: "Exhibitors",
@@ -116,6 +93,7 @@ const blank: Row = {
   profile_image: "",
   category: "",
   booth_number: "",
+  sponsor_tier: "",
   company_id: null,
   directory_opt_in: false,
   active: true,
@@ -343,6 +321,9 @@ export default function App() {
                   </button>
                   <button onClick={() => setEmail(demo.exhibitor)}>
                     Exhibitor · {demo.exhibitor}
+                  </button>
+                  <button onClick={() => setEmail(demo.sponsor)}>
+                    Sponsor · {demo.sponsor}
                   </button>
                 </>
               )}
@@ -616,7 +597,7 @@ function ContentView(props: any) {
             "activity",
             "polls",
             "profile",
-            ...(me.role === "exhibitor" ? ["company"] : []),
+            ...(["exhibitor", "sponsor"].includes(me.role) ? ["company"] : []),
           ].map((n) => (
             <button key={n} onClick={() => go(n)}>
               {names[n]}
@@ -955,6 +936,7 @@ function PersonForm({ p, companies, save, close, self = false, busy }: any) {
                 <select {...field("participant_type")}>
                   <option value="delegate">Delegate</option>
                   <option value="exhibitor">Exhibitor</option>
+                  <option value="sponsor">Sponsor</option>
                 </select>
               </label>
               <label>
@@ -964,7 +946,9 @@ function PersonForm({ p, companies, save, close, self = false, busy }: any) {
                   onChange={(e) =>
                     setDraft({ ...draft, company_id: e.target.value || null })
                   }
-                  required={draft.participant_type === "exhibitor"}
+                  required={["exhibitor", "sponsor"].includes(
+                    draft.participant_type,
+                  )}
                 >
                   <option value="">No company</option>
                   {companies?.map((c: Row) => (
@@ -974,6 +958,15 @@ function PersonForm({ p, companies, save, close, self = false, busy }: any) {
                   ))}
                 </select>
               </label>
+              {draft.participant_type === "sponsor" && (
+                <label>
+                  Sponsor tier
+                  <input
+                    {...field("sponsor_tier")}
+                    placeholder="e.g. Title, Platinum, Knowledge, Technology"
+                  />
+                </label>
+              )}
               <label className="check-label">
                 <input
                   type="checkbox"
@@ -1073,11 +1066,16 @@ function PersonDetail({
         </div>
       </div>
       <span className="chip">{current.participant_type}</span>
+      {current.sponsor_tier && (
+        <span className="chip gold">{current.sponsor_tier} Sponsor</span>
+      )}
       <div className="profile-info">
-        <a href={"mailto:" + current.email}>
-          <Mail size={18} />
-          {current.email}
-        </a>
+        {current.email && (
+          <a href={"mailto:" + current.email}>
+            <Mail size={18} />
+            {current.email}
+          </a>
+        )}
         {current.phone && (
           <a href={"tel:" + current.phone}>
             <Phone size={18} />
@@ -1090,38 +1088,53 @@ function PersonDetail({
             LinkedIn profile
           </a>
         )}
+        {!current.email &&
+          !current.phone &&
+          ["delegate", "exhibitor", "sponsor"].includes(me.role) &&
+          current.id !== me.id && (
+            <p className="muted">
+              Contact details are shared once your connection request is
+              approved.
+            </p>
+          )}
       </div>
       {qr && (
         <img className="qr" src={qr} alt="Permanent participant QR code" />
       )}
-      {["delegate", "exhibitor"].includes(me.role) && current.id !== me.id && (
-        <button
-          className="primary wide"
-          disabled={current.added}
-          onClick={() =>
-            run(async () => {
-              await api("/contacts", "POST", {
-                contact_id: current.id,
-                source,
-              });
-              setCurrent({ ...current, added: true });
-              onChange?.();
-            })
-          }
-        >
-          {current.added ? (
-            <>
-              <Check size={17} />
-              Added to Contacts
-            </>
-          ) : (
-            <>
-              <Plus size={17} />
-              Add to My Contacts
-            </>
-          )}
-        </button>
-      )}
+      {["delegate", "exhibitor", "sponsor"].includes(me.role) &&
+        current.id !== me.id && (
+          <button
+            className="primary wide"
+            disabled={current.connection_status === "pending" || current.connection_status === "accepted"}
+            onClick={() =>
+              run(async () => {
+                const r = await api("/contacts", "POST", {
+                  contact_id: current.id,
+                  source,
+                });
+                setCurrent({ ...current, connection_status: r.status, added: true });
+                onChange?.();
+              })
+            }
+          >
+            {current.connection_status === "accepted" ? (
+              <>
+                <Check size={17} />
+                Connected
+              </>
+            ) : current.connection_status === "pending" ? (
+              <>
+                <Check size={17} />
+                Request sent · Awaiting approval
+              </>
+            ) : (
+              <>
+                <Plus size={17} />
+                Request to Connect
+              </>
+            )}
+          </button>
+        )}
     </Modal>
   );
 }
@@ -1208,6 +1221,7 @@ function Participants({ page, run, me, admin, setNotice }: any) {
               <option value="">All types</option>
               <option value="delegate">Delegates</option>
               <option value="exhibitor">Exhibitors</option>
+              <option value="sponsor">Sponsors</option>
             </select>
             <select
               aria-label="Company"
@@ -1273,7 +1287,7 @@ function Participants({ page, run, me, admin, setNotice }: any) {
                         <Avatar p={p} />
                         <div>
                           {p.first_name} {p.last_name}
-                          <small>{p.email}</small>
+                          {admin && <small>{p.email}</small>}
                         </div>
                       </div>
                     </button>
@@ -1286,7 +1300,9 @@ function Participants({ page, run, me, admin, setNotice }: any) {
                     <span
                       className={
                         "chip " +
-                        (p.participant_type === "exhibitor" ? "gold" : "")
+                        (["exhibitor", "sponsor"].includes(p.participant_type)
+                          ? "gold"
+                          : "")
                       }
                     >
                       {p.participant_type}
@@ -1362,7 +1378,12 @@ function Participants({ page, run, me, admin, setNotice }: any) {
                 {p.designation} · {p.organisation}
               </p>
               <span className="chip">{p.category || "Delegate"}</span>
-              {p.added && <span className="chip">Added to Contacts</span>}
+              {p.connection_status === "accepted" && (
+                <span className="chip">Connected</span>
+              )}
+              {p.connection_status === "pending" && (
+                <span className="chip gray">Request sent</span>
+              )}
             </button>
           ))}
         </div>
@@ -1839,11 +1860,16 @@ function Companies({ page, me, run, admin }: any) {
                     {p.first_name} {p.last_name}
                   </b>
                   <small>{p.designation}</small>
-                  <small>{p.email}</small>
-                  <small>{p.phone}</small>
+                  {admin && <small>{p.email}</small>}
+                  {admin && p.phone && <small>{p.phone}</small>}
                 </div>
               </button>
-              {p.added && <span className="chip">Added to Contacts</span>}
+              {p.connection_status === "accepted" && (
+                <span className="chip">Connected</span>
+              )}
+              {p.connection_status === "pending" && (
+                <span className="chip gray">Request sent</span>
+              )}
               {admin && (
                 <>
                   <button
@@ -1954,13 +1980,29 @@ function Companies({ page, me, run, admin }: any) {
   );
 }
 function Contacts({ me, run }: any) {
+  const isAttendee = ["delegate", "exhibitor", "sponsor"].includes(me.role);
   const [company, setCompany] = useState(false),
     [q, setQ] = useState(""),
     [person, setPerson] = useState<Row | null>(null),
+    [requests, setRequests] = useState<Row[]>([]),
     [rows, load] = useLoad(
       "/contacts?" + new URLSearchParams({ company: String(company), q }),
       run,
     );
+  const loadRequests = () => {
+    if (!isAttendee) return;
+    api("/contacts/requests")
+      .then(setRequests)
+      .catch(() => {});
+  };
+  useEffect(loadRequests, []);
+  async function respond(id: string, accept: boolean) {
+    await run(async () => {
+      await api("/contacts/" + id + "/respond", "POST", { accept });
+      loadRequests();
+      load();
+    });
+  }
   return (
     <>
       <Heading
@@ -1971,7 +2013,35 @@ function Contacts({ me, run }: any) {
         }
         eyebrow="YOUR NETWORK"
       />
-      {me.role === "exhibitor" && (
+      {isAttendee && requests.length > 0 && (
+        <section className="panel">
+          <h3>Connection requests ({requests.length})</h3>
+          <p className="muted">
+            Approve a request to share your contact details with them, and
+            theirs with you.
+          </p>
+          {requests.map((r: Row) => (
+            <div className="activity-row" key={r.id}>
+              <Avatar p={r.participant} />
+              <div>
+                <b>
+                  {r.participant.first_name} {r.participant.last_name}
+                </b>
+                <small>
+                  {r.participant.designation} · {r.participant.organisation}
+                </small>
+              </div>
+              <div className="actions">
+                <button className="primary" onClick={() => respond(r.id, true)}>
+                  Approve
+                </button>
+                <button onClick={() => respond(r.id, false)}>Decline</button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+      {["exhibitor", "sponsor"].includes(me.role) && (
         <div className="tab-row">
           <button
             className={!company ? "active" : ""}
@@ -1989,6 +2059,10 @@ function Contacts({ me, run }: any) {
       )}
       <section className="panel">
         <h3>Add a contact</h3>
+        <p className="muted">
+          They'll need to approve your request before contact details are
+          shared.
+        </p>
         <PeoplePicker onSelect={(p: Row) => setPerson(p)} />
       </section>
       <div className="toolbar">
@@ -2230,7 +2304,7 @@ function Scanner({ page, run, me, go }: any) {
     [token, setToken] = useState(""),
     [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false),
-    [added, setAdded] = useState(false);
+    [connectionStatus, setConnectionStatus] = useState<string | null>(null);
   const [contactSource, setContactSource] = useState("manual/add-contact");
   const scanner = useRef<any>(null),
     lock = useRef(false);
@@ -2257,7 +2331,7 @@ function Scanner({ page, run, me, go }: any) {
       });
       setP(person);
       setContactSource("qr_scan");
-      setAdded(person.added);
+      setConnectionStatus(person.connection_status);
       const c = person.collections?.find((x: Row) => x.purpose === purpose);
       setStatus(
         c
@@ -2388,8 +2462,8 @@ function Scanner({ page, run, me, go }: any) {
             </div>
             {networking ? (
               <>
-                <p>{p.email}</p>
-                <p>{p.phone}</p>
+                {p.email && <p>{p.email}</p>}
+                {p.phone && <p>{p.phone}</p>}
                 {p.linkedin_url && (
                   <p>
                     <a href={p.linkedin_url} target="_blank" rel="noreferrer">
@@ -2397,24 +2471,36 @@ function Scanner({ page, run, me, go }: any) {
                     </a>
                   </p>
                 )}
+                {!p.email && !p.phone && p.id !== me.id && (
+                  <p className="muted">
+                    Contact details are shared once your connection request is
+                    approved.
+                  </p>
+                )}
                 <button
                   className="primary wide"
-                  disabled={added || p.id === me.id}
+                  disabled={
+                    p.id === me.id ||
+                    connectionStatus === "pending" ||
+                    connectionStatus === "accepted"
+                  }
                   onClick={() =>
                     run(async () => {
-                      await api("/contacts", "POST", {
+                      const r = await api("/contacts", "POST", {
                         contact_id: p.id,
                         source: contactSource,
                       });
-                      setAdded(true);
+                      setConnectionStatus(r.status);
                     })
                   }
                 >
                   {p.id === me.id
                     ? "This is your badge"
-                    : added
-                      ? "Added to Contacts"
-                      : "Add to My Contacts"}
+                    : connectionStatus === "accepted"
+                      ? "Connected"
+                      : connectionStatus === "pending"
+                        ? "Request sent · Awaiting approval"
+                        : "Request to Connect"}
                 </button>
               </>
             ) : (
@@ -2453,6 +2539,7 @@ function Scanner({ page, run, me, go }: any) {
                 setP(null);
                 setStatus("");
                 setToken("");
+                setConnectionStatus(null);
                 lock.current = false;
                 setCamError("");
               }}
@@ -2472,7 +2559,7 @@ function Scanner({ page, run, me, go }: any) {
                 await stop();
                 setContactSource("manual/add-contact");
                 setP(person);
-                setAdded(person.added);
+                setConnectionStatus(person.connection_status);
                 const c = person.collections?.find(
                   (x: Row) => x.purpose === purpose,
                 );
@@ -2924,7 +3011,7 @@ function PeoplePicker({
                   <b>
                     {p.first_name} {p.last_name}
                   </b>
-                  <small>{p.email}</small>
+                  {p.email && <small>{p.email}</small>}
                   <small>
                     {p.organisation} · {p.participant_type}
                   </small>

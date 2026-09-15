@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, func, or_
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from .models import *
 
 app = FastAPI(title="ASLI Conclave API")
@@ -112,7 +112,7 @@ def admin(user=Depends(identity)):
 
 
 def attendee(user=Depends(identity)):
-    if user["role"] not in ("delegate", "exhibitor"):
+    if user["role"] not in ("delegate", "exhibitor", "sponsor"):
         fail(403, "Participant access required")
     return user
 
@@ -195,6 +195,7 @@ def demo():
         },
         "delegate": "aarav@asli-event.test",
         "exhibitor": "priya@asli-event.test",
+        "sponsor": "sana@asli-event.test",
     }
 
 
@@ -203,7 +204,7 @@ def me(user=Depends(identity), db=Depends(db_session)):
     return {
         **user,
         "profile": raw(get(db, Participant, user["id"]))
-        if user["role"] in ("delegate", "exhibitor")
+        if user["role"] in ("delegate", "exhibitor", "sponsor")
         else {"email": get(db, Staff, user["id"]).email},
     }
 
@@ -216,9 +217,28 @@ def logout(response: Response, user=Depends(identity), db=Depends(db_session)):
     return {"ok": True}
 
 
+@app.exception_handler(OperationalError)
+async def database_unavailable(request: Request, error: OperationalError):
+    return JSONResponse(
+        {"detail": "The event database is unavailable. Please contact the event team."},
+        status_code=503,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/api/health")
 def health(db=Depends(db_session)):
-    db.execute(select(1))
+    bind = db.get_bind()
+    database = bind.url.database
+    if bind.dialect.name == "sqlite" and database and database != ":memory:":
+        path = Path(database)
+        if (
+            not path.is_file()
+            or not os.access(path, os.W_OK)
+            or not os.access(path.parent, os.W_OK)
+        ):
+            fail(503, "The event database is unavailable.")
+    db.execute(select(Staff.id).limit(1))
     return {"status": "ok"}
 
 
@@ -232,7 +252,7 @@ class ParticipantIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(default="", max_length=100)
     email: str = Field(max_length=254)
-    participant_type: Literal["delegate", "exhibitor"] = "delegate"
+    participant_type: Literal["delegate", "exhibitor", "sponsor"] = "delegate"
     phone: str = Field(default="", max_length=40)
     designation: str = Field(default="", max_length=200)
     organisation: str = Field(default="", max_length=200)
@@ -240,6 +260,7 @@ class ParticipantIn(BaseModel):
     profile_image: str = Field(default="", max_length=2000)
     category: str = Field(default="", max_length=100)
     booth_number: str = Field(default="", max_length=50)
+    sponsor_tier: str = Field(default="", max_length=100)
     company_id: str | None = None
     directory_opt_in: bool = False
     active: bool = True
@@ -304,8 +325,8 @@ def commit(db):
 
 
 def validate_company(db, data):
-    if data.participant_type == "exhibitor" and not data.company_id:
-        fail(422, "Exhibitors must belong to a company")
+    if data.participant_type in ("exhibitor", "sponsor") and not data.company_id:
+        fail(422, "Exhibitors and sponsors must belong to a company")
     if data.company_id:
         get(db, Company, data.company_id)
 
@@ -316,14 +337,20 @@ def participant_view(db, p, user):
         raw(x)
         for x in db.scalars(select(Collection).where(Collection.participant_id == p.id))
     ]
-    data["added"] = bool(
-        db.scalar(
-            select(Connection.id).where(
-                Connection.owner_id == user["id"], Connection.contact_id == p.id
-            )
+    connection = db.scalar(
+        select(Connection).where(
+            Connection.owner_id == user["id"], Connection.contact_id == p.id
         )
     )
-    if user["role"] not in ("admin", "operations") and p.id != user["id"]:
+    data["connection_status"] = connection.status if connection else None
+    data["added"] = connection is not None  # kept for older clients
+    is_self = p.id == user["id"]
+    is_admin = user["role"] == "admin"
+    is_connected = connection is not None and connection.status == "accepted"
+    if not (is_admin or is_self or is_connected):
+        for key in ("email", "phone"):
+            data.pop(key, None)
+    if user["role"] not in ("admin", "operations") and not is_self:
         for key in ("qr_id", "active", "collections"):
             data.pop(key, None)
     return data
@@ -414,7 +441,7 @@ def search_people(q: str = "", user=Depends(identity), db=Depends(db_session)):
         .order_by(Participant.first_name)
         .limit(20)
     )
-    if user["role"] in ("delegate", "exhibitor"):
+    if user["role"] in ("delegate", "exhibitor", "sponsor"):
         stmt = stmt.where(Participant.id != user["id"])
     return [participant_view(db, p, user) for p in db.scalars(stmt)]
 
@@ -490,7 +517,11 @@ def company(id: str, user=Depends(identity), db=Depends(db_session)):
             for p in db.scalars(
                 select(Participant).where(
                     Participant.company_id == id,
-                    (True if user["role"] in ("admin", "operations") else Participant.active == True)
+                    (
+                        True
+                        if user["role"] in ("admin", "operations")
+                        else Participant.active == True
+                    ),
                 )
             )
         ],
@@ -510,7 +541,7 @@ def edit_company(
     id: str, data: CompanyIn, user=Depends(identity), db=Depends(db_session)
 ):
     if user["role"] != "admin" and not (
-        user["role"] == "exhibitor" and user["company_id"] == id
+        user["role"] in ("exhibitor", "sponsor") and user["company_id"] == id
     ):
         fail(403, "Company access required")
     c = get(db, Company, id)
@@ -536,7 +567,11 @@ class ScanIn(BaseModel):
 def scan(data: ScanIn, user=Depends(identity), db=Depends(db_session)):
     if data.scan_type != "networking" and user["role"] not in ("admin", "operations"):
         fail(403, "Event team access required")
-    if data.scan_type == "networking" and user["role"] not in ("delegate", "exhibitor"):
+    if data.scan_type == "networking" and user["role"] not in (
+        "delegate",
+        "exhibitor",
+        "sponsor",
+    ):
         fail(403, "Participant access required")
     if not data.qr_id.startswith("participant:"):
         fail(422, "Invalid QR. Scan an ASLI participant badge.")
@@ -553,7 +588,7 @@ def scan(data: ScanIn, user=Depends(identity), db=Depends(db_session)):
             if user["role"] in ("admin", "operations")
             else None,
             scanner_participant_id=user["id"]
-            if user["role"] in ("delegate", "exhibitor")
+            if user["role"] in ("delegate", "exhibitor", "sponsor")
             else None,
         )
     )
@@ -605,28 +640,102 @@ def add_contact(data: ContactIn, user=Depends(attendee), db=Depends(db_session))
     if data.contact_id == user["id"]:
         fail(422, "You cannot add yourself")
     participant(data.contact_id, user, db)
+    existing = db.scalar(
+        select(Connection).where(
+            Connection.owner_id == user["id"], Connection.contact_id == data.contact_id
+        )
+    )
+    if existing:
+        if existing.status == "declined":
+            existing.status = "pending"
+            existing.source = data.source
+            db.commit()
+            return {"status": "pending", "already_requested": False}
+        return {"status": existing.status, "already_requested": True}
     row = Connection(
-        owner_id=user["id"], contact_id=data.contact_id, source=data.source
+        owner_id=user["id"],
+        contact_id=data.contact_id,
+        source=data.source,
+        status="pending",
     )
     db.add(row)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        return {"added": True, "already_added": True}
-    return {"added": True, "already_added": False}
+        return {"status": "pending", "already_requested": True}
+    return {"status": "pending", "already_requested": False}
+
+
+@app.get("/api/contacts/requests")
+def contact_requests(user=Depends(attendee), db=Depends(db_session)):
+    stmt = select(Connection).where(
+        Connection.contact_id == user["id"], Connection.status == "pending"
+    )
+    rows = []
+    for r in db.scalars(stmt.order_by(Connection.created_at.desc())):
+        requester = get(db, Participant, r.owner_id)
+        if not requester.active:
+            continue
+        rows.append(
+            {
+                "id": r.id,
+                "participant": participant_view(db, requester, user),
+                "source": r.source,
+                "created_at": r.created_at,
+            }
+        )
+    return rows
+
+
+class RespondIn(BaseModel):
+    accept: bool
+
+
+@app.post("/api/contacts/{id}/respond")
+def respond_contact(
+    id: str, data: RespondIn, user=Depends(attendee), db=Depends(db_session)
+):
+    row = get(db, Connection, id)
+    if row.contact_id != user["id"]:
+        fail(403, "Only the recipient can respond to this request")
+    if row.status != "pending":
+        fail(409, "This request has already been handled")
+    row.status = "accepted" if data.accept else "declined"
+    if data.accept:
+        reverse = db.scalar(
+            select(Connection).where(
+                Connection.owner_id == row.contact_id,
+                Connection.contact_id == row.owner_id,
+            )
+        )
+        if reverse:
+            reverse.status = "accepted"
+        else:
+            db.add(
+                Connection(
+                    owner_id=row.contact_id,
+                    contact_id=row.owner_id,
+                    source=row.source,
+                    status="accepted",
+                )
+            )
+    db.commit()
+    return {"status": row.status}
 
 
 @app.get("/api/contacts")
 def contacts(
     company: bool = False, q: str = "", user=Depends(identity), db=Depends(db_session)
 ):
-    stmt = select(Connection)
+    stmt = select(Connection).where(Connection.status == "accepted")
     if user["role"] in ("admin", "operations"):
         pass
     elif company:
-        if user["role"] != "exhibitor" or not user.get("company_id"):
-            fail(403, "Exhibitor access required")
+        if user["role"] != "exhibitor" and user["role"] != "sponsor":
+            fail(403, "Exhibitor or sponsor access required")
+        if not user.get("company_id"):
+            fail(403, "Exhibitor or sponsor access required")
         stmt = stmt.where(
             Connection.owner_id.in_(
                 select(Participant.id).where(
@@ -1031,6 +1140,11 @@ def analytics(user=Depends(staff), db=Depends(db_session)):
             select(func.count())
             .select_from(Participant)
             .where(Participant.participant_type == "exhibitor")
+        ),
+        "sponsors": db.scalar(
+            select(func.count())
+            .select_from(Participant)
+            .where(Participant.participant_type == "sponsor")
         ),
         "checked_in": checked,
         "not_checked_in": total - checked,

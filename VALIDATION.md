@@ -33,3 +33,9 @@ The implementation is a working MVP, not a production-readiness certification. U
 - Optimized frontend build and TypeScript checks passed for the revision.
 
 - Full ID-card generator exercised with a canvas test harness; produced a 900-pixel-wide PNG containing the supplied logo, all profile fields, QR and footer. Generated image visually inspected with no clipping.
+
+## 15 September: local database failure
+
+Reproduced HTTP 500 during login: `attempt to write a readonly database`. The backend retained open descriptors to the unlinked `backend/asli.db`. The initial network-restricted reachability check was misleading; both processes were still running.
+
+18 backend tests pass, including a regression test for deleting an open SQLite database. Eight API-client cases pass for JSON, authentication errors, server/gateway failures and network errors. The optimized frontend build passes. Added a combined launcher with separate local data storage. Restoring the deleted database requires a backup or permission to reset demo data; the old backend remains running pending that decision.
