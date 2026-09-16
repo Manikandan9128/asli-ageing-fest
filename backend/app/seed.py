@@ -176,7 +176,7 @@ def seed(db):
     db.add_all([committee, speaker])
     db.flush()
     people += [committee, speaker]
-    for p in people[:8]:
+    for p in [x for x in people[:9] if x.registered_event][:8]:
         db.add(
             Collection(participant_id=p.id, purpose="registration", scanned_by=staff.id)
         )
