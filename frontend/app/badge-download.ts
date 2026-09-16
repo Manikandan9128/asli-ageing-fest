@@ -80,6 +80,7 @@ export async function downloadBadge(
   text(profile.first_name + " " + profile.last_name, 40, true);
   text(profile.designation, 28);
   text(profile.organisation, 30, true);
+  text(profile.asli_member ? "ASLI Member" : "Non ASLI Member", 22);
   y += 12;
   c.drawImage(code, 210, y, 480, 480);
   y += 510;

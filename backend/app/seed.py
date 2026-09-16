@@ -57,6 +57,8 @@ def seed(db):
             description=description,
             booth_number=f"A0{i + 1}",
             services=tags,
+            # Evergrove Living is both an exhibitor and a sponsor.
+            is_sponsor=i == 0,
         )
         db.add(c)
         db.flush()
@@ -85,6 +87,13 @@ def seed(db):
             phone=f"+91 90000 10{i:03}",
             category=["Senior Living", "Healthcare", "Wellness"][i % 3],
             directory_opt_in=i % 3 != 2,
+            asli_member=i % 2 == 0,
+            # Illustrates partial registration across the three event days,
+            # like a real roster (e.g. 96/100 event, 100/100 masterclass,
+            # 50/100 dinner).
+            registered_event=i != 3,
+            registered_masterclass=i < 8,
+            registered_dinner=i % 2 == 0,
         )
         db.add(p)
         db.flush()
@@ -115,6 +124,8 @@ def seed(db):
             company_id=c.id,
             booth_number=c.booth_number,
             phone=f"+91 90000 20{i:03}",
+            registered_masterclass=True,
+            registered_dinner=i < 5,
         )
         db.add(p)
         db.flush()
@@ -131,10 +142,40 @@ def seed(db):
         company_id=sponsor_company.id,
         booth_number=sponsor_company.booth_number,
         phone="+91 90000 30001",
+        asli_member=True,
+        registered_masterclass=True,
+        registered_dinner=True,
     )
     db.add(sponsor)
     db.flush()
     people.append(sponsor)
+    committee = Participant(
+        first_name="Omar",
+        last_name="Farouk",
+        email="omar@asli-event.test",
+        organisation="ASLI Ageing Fest Chennai",
+        designation="Organising Committee",
+        participant_type="organising_committee",
+        phone="+91 90000 40001",
+        asli_member=True,
+        registered_masterclass=True,
+        registered_dinner=True,
+    )
+    speaker = Participant(
+        first_name="Leela",
+        last_name="Krishnan",
+        email="leela@asli-event.test",
+        organisation="Wellpath Advisors",
+        designation="Keynote Speaker",
+        participant_type="speaker",
+        phone="+91 90000 40002",
+        asli_member=True,
+        registered_masterclass=True,
+        registered_dinner=True,
+    )
+    db.add_all([committee, speaker])
+    db.flush()
+    people += [committee, speaker]
     for p in people[:8]:
         db.add(
             Collection(participant_id=p.id, purpose="registration", scanned_by=staff.id)
@@ -143,6 +184,12 @@ def seed(db):
         db.add(Collection(participant_id=p.id, purpose="food", scanned_by=staff.id))
     for p in people[:2]:
         db.add(Collection(participant_id=p.id, purpose="gift", scanned_by=staff.id))
+    for p in (people[0], people[1], people[2]):
+        db.add(
+            Collection(participant_id=p.id, purpose="masterclass", scanned_by=staff.id)
+        )
+    for p in (people[0], people[2]):
+        db.add(Collection(participant_id=p.id, purpose="dinner", scanned_by=staff.id))
     # Most demo connections are pre-approved so "My Contacts" has data to show;
     # the last pair is left pending to demonstrate the request/approve flow.
     connection_pairs = [
@@ -180,7 +227,7 @@ def seed(db):
         s = EventSession(
             title=title,
             starts_at=datetime(2026, 9, 29, 10 + i, 0, tzinfo=timezone.utc),
-            external_url="https://annualconclave.asli.org.in/",
+            external_url="https://annualconclave.asli.org.in/schedule-2026/",
         )
         db.add(s)
         db.flush()

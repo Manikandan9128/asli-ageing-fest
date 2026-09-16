@@ -13,6 +13,13 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from .models import *
 
 app = FastAPI(title="ASLI Conclave API")
+PARTICIPANT_ROLES = (
+    "delegate",
+    "exhibitor",
+    "sponsor",
+    "organising_committee",
+    "speaker",
+)
 DEMO = os.getenv("DEMO_MODE", "false").lower() == "true"
 SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
 ORIGIN = os.getenv("APP_ORIGIN", "http://localhost:3000")
@@ -112,7 +119,7 @@ def admin(user=Depends(identity)):
 
 
 def attendee(user=Depends(identity)):
-    if user["role"] not in ("delegate", "exhibitor", "sponsor"):
+    if user["role"] not in PARTICIPANT_ROLES:
         fail(403, "Participant access required")
     return user
 
@@ -196,6 +203,8 @@ def demo():
         "delegate": "aarav@asli-event.test",
         "exhibitor": "priya@asli-event.test",
         "sponsor": "sana@asli-event.test",
+        "organising_committee": "omar@asli-event.test",
+        "speaker": "leela@asli-event.test",
     }
 
 
@@ -204,7 +213,7 @@ def me(user=Depends(identity), db=Depends(db_session)):
     return {
         **user,
         "profile": raw(get(db, Participant, user["id"]))
-        if user["role"] in ("delegate", "exhibitor", "sponsor")
+        if user["role"] in PARTICIPANT_ROLES
         else {"email": get(db, Staff, user["id"]).email},
     }
 
@@ -252,7 +261,9 @@ class ParticipantIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(default="", max_length=100)
     email: str = Field(max_length=254)
-    participant_type: Literal["delegate", "exhibitor", "sponsor"] = "delegate"
+    participant_type: Literal[
+        "delegate", "exhibitor", "sponsor", "organising_committee", "speaker"
+    ] = "delegate"
     phone: str = Field(default="", max_length=40)
     designation: str = Field(default="", max_length=200)
     organisation: str = Field(default="", max_length=200)
@@ -262,6 +273,10 @@ class ParticipantIn(BaseModel):
     booth_number: str = Field(default="", max_length=50)
     sponsor_tier: str = Field(default="", max_length=100)
     company_id: str | None = None
+    asli_member: bool = False
+    registered_event: bool = True
+    registered_masterclass: bool = False
+    registered_dinner: bool = False
     directory_opt_in: bool = False
     active: bool = True
 
@@ -295,6 +310,8 @@ class CompanyIn(BaseModel):
     linkedin_url: str = Field(default="", max_length=2000)
     booth_number: str = Field(default="", max_length=50)
     services: list[str] = Field(default_factory=list, max_length=30)
+    is_exhibitor: bool = True
+    is_sponsor: bool = False
 
     @field_validator("website", "linkedin_url")
     @classmethod
@@ -441,7 +458,7 @@ def search_people(q: str = "", user=Depends(identity), db=Depends(db_session)):
         .order_by(Participant.first_name)
         .limit(20)
     )
-    if user["role"] in ("delegate", "exhibitor", "sponsor"):
+    if user["role"] in PARTICIPANT_ROLES:
         stmt = stmt.where(Participant.id != user["id"])
     return [participant_view(db, p, user) for p in db.scalars(stmt)]
 
@@ -558,20 +575,34 @@ def delete_company(id: str, user=Depends(admin), db=Depends(db_session)):
     return {"ok": True}
 
 
+REGISTRATION_GATE = {
+    "registration": ("registered_event", "the main event"),
+    "masterclass": ("registered_masterclass", "the masterclass"),
+    "dinner": ("registered_dinner", "the networking dinner"),
+}
+
+
+def check_registered(p, purpose):
+    gate = REGISTRATION_GATE.get(purpose)
+    if gate and not getattr(p, gate[0]):
+        fail(
+            403,
+            f"{p.first_name} {p.last_name} is not registered for {gate[1]}.",
+        )
+
+
 class ScanIn(BaseModel):
     qr_id: str = Field(max_length=100)
-    scan_type: Literal["registration", "food", "gift", "networking"]
+    scan_type: Literal[
+        "registration", "food", "gift", "masterclass", "dinner", "networking"
+    ]
 
 
 @app.post("/api/scans")
 def scan(data: ScanIn, user=Depends(identity), db=Depends(db_session)):
     if data.scan_type != "networking" and user["role"] not in ("admin", "operations"):
         fail(403, "Event team access required")
-    if data.scan_type == "networking" and user["role"] not in (
-        "delegate",
-        "exhibitor",
-        "sponsor",
-    ):
+    if data.scan_type == "networking" and user["role"] not in PARTICIPANT_ROLES:
         fail(403, "Participant access required")
     if not data.qr_id.startswith("participant:"):
         fail(422, "Invalid QR. Scan an ASLI participant badge.")
@@ -580,6 +611,7 @@ def scan(data: ScanIn, user=Depends(identity), db=Depends(db_session)):
         fail(404, "Unknown QR. Please contact the registration desk.")
     if not p.active:
         fail(403, "Participant is inactive. Contact the registration desk.")
+    check_registered(p, data.scan_type)
     db.add(
         Scan(
             participant_id=p.id,
@@ -588,7 +620,7 @@ def scan(data: ScanIn, user=Depends(identity), db=Depends(db_session)):
             if user["role"] in ("admin", "operations")
             else None,
             scanner_participant_id=user["id"]
-            if user["role"] in ("delegate", "exhibitor", "sponsor")
+            if user["role"] in PARTICIPANT_ROLES
             else None,
         )
     )
@@ -598,7 +630,7 @@ def scan(data: ScanIn, user=Depends(identity), db=Depends(db_session)):
 
 class CollectionIn(BaseModel):
     participant_id: str
-    purpose: Literal["registration", "food", "gift"]
+    purpose: Literal["registration", "food", "gift", "masterclass", "dinner"]
     entitlement: Literal["primary"] = "primary"
 
 
@@ -607,6 +639,7 @@ def collect(data: CollectionIn, user=Depends(staff), db=Depends(db_session)):
     p = get(db, Participant, data.participant_id)
     if not p.active:
         fail(403, "Participant is inactive")
+    check_registered(p, data.purpose)
     stmt = select(Collection).where(
         Collection.participant_id == p.id,
         Collection.purpose == data.purpose,
@@ -1102,7 +1135,25 @@ def analytics(user=Depends(staff), db=Depends(db_session)):
         p: db.scalar(
             select(func.count()).select_from(Collection).where(Collection.purpose == p)
         )
-        for p in ("food", "gift")
+        for p in ("food", "gift", "masterclass", "dinner")
+    }
+    type_counts = {
+        role: db.scalar(
+            select(func.count())
+            .select_from(Participant)
+            .where(Participant.participant_type == role)
+        )
+        for role in PARTICIPANT_ROLES
+    }
+    registered = {
+        key: db.scalar(
+            select(func.count()).select_from(Participant).where(getattr(Participant, field) == True)
+        )
+        for key, field in (
+            ("event", "registered_event"),
+            ("masterclass", "registered_masterclass"),
+            ("dinner", "registered_dinner"),
+        )
     }
     leads = []
     for c in db.scalars(select(Company)):
@@ -1131,26 +1182,21 @@ def analytics(user=Depends(staff), db=Depends(db_session)):
     return {
         "total": total,
         "companies": count(Company),
-        "delegates": db.scalar(
-            select(func.count())
-            .select_from(Participant)
-            .where(Participant.participant_type == "delegate")
-        ),
-        "exhibitors": db.scalar(
-            select(func.count())
-            .select_from(Participant)
-            .where(Participant.participant_type == "exhibitor")
-        ),
-        "sponsors": db.scalar(
-            select(func.count())
-            .select_from(Participant)
-            .where(Participant.participant_type == "sponsor")
-        ),
+        "delegates": type_counts["delegate"],
+        "exhibitors": type_counts["exhibitor"],
+        "sponsors": type_counts["sponsor"],
+        "organising_committee": type_counts["organising_committee"],
+        "speakers": type_counts["speaker"],
         "checked_in": checked,
         "not_checked_in": total - checked,
         "check_in_percentage": round(checked / total * 100, 1) if total else 0,
         "food": counts["food"],
         "gift": counts["gift"],
+        "masterclass_checked_in": counts["masterclass"],
+        "dinner_checked_in": counts["dinner"],
+        "event_registered": registered["event"],
+        "masterclass_registered": registered["masterclass"],
+        "dinner_registered": registered["dinner"],
         "eligible": db.scalar(
             select(func.count())
             .select_from(Participant)

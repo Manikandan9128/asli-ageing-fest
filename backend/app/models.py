@@ -41,6 +41,8 @@ class Company(Record, Base):
     linkedin_url: Mapped[str] = mapped_column(Text, default="")
     booth_number: Mapped[str] = mapped_column(String(50), default="")
     services: Mapped[list] = mapped_column(JSON, default=list)
+    is_exhibitor: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_sponsor: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, onupdate=now
     )
@@ -49,7 +51,10 @@ class Company(Record, Base):
 class Participant(Record, Base):
     __tablename__ = "participants"
     __table_args__ = (
-        CheckConstraint("participant_type in ('delegate','exhibitor','sponsor')"),
+        CheckConstraint(
+            "participant_type in "
+            "('delegate','exhibitor','sponsor','organising_committee','speaker')"
+        ),
         CheckConstraint(
             "participant_type not in ('exhibitor','sponsor') OR company_id IS NOT NULL"
         ),
@@ -74,6 +79,10 @@ class Participant(Record, Base):
     company_id: Mapped[str | None] = mapped_column(
         ForeignKey("companies.id", ondelete="RESTRICT"), index=True
     )
+    asli_member: Mapped[bool] = mapped_column(Boolean, default=False)
+    registered_event: Mapped[bool] = mapped_column(Boolean, default=True)
+    registered_masterclass: Mapped[bool] = mapped_column(Boolean, default=False)
+    registered_dinner: Mapped[bool] = mapped_column(Boolean, default=False)
     directory_opt_in: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(
@@ -114,7 +123,9 @@ class Collection(Record, Base):
     __tablename__ = "collections"
     __table_args__ = (
         UniqueConstraint("participant_id", "purpose", "entitlement"),
-        CheckConstraint("purpose in ('registration','food','gift')"),
+        CheckConstraint(
+            "purpose in ('registration','food','gift','masterclass','dinner')"
+        ),
     )
     participant_id: Mapped[str] = mapped_column(
         ForeignKey("participants.id", ondelete="CASCADE"), index=True

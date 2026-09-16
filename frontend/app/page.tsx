@@ -32,11 +32,66 @@ import {
   ExternalLink,
   Check,
   RefreshCw,
+  Award,
+  GraduationCap,
+  Wine,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { downloadBadge } from "./badge-download";
 import { api } from "./api";
 type Row = Record<string, any>;
+const PARTICIPANT_ROLES = [
+  "delegate",
+  "exhibitor",
+  "sponsor",
+  "organising_committee",
+  "speaker",
+];
+const ROLE_LABELS: Row = {
+  delegate: "Delegate",
+  exhibitor: "Exhibitor",
+  sponsor: "Sponsor",
+  organising_committee: "Organising Committee",
+  speaker: "Speaker",
+};
+const PURPOSE_META: Row = {
+  registration: {
+    ready: "Ready to check in",
+    already: "Already checked in",
+    action: "Mark as checked in",
+    done: "Checked in successfully",
+    field: "registered_event",
+    label: "the main event",
+  },
+  food: {
+    ready: "Eligible for primary meal",
+    already: "Meal already collected",
+    action: "Mark as Collected",
+    done: "Collection recorded",
+  },
+  gift: {
+    ready: "Eligible for gift",
+    already: "Gift already collected",
+    action: "Mark as Collected",
+    done: "Collection recorded",
+  },
+  masterclass: {
+    ready: "Eligible for the masterclass",
+    already: "Already checked in for the masterclass",
+    action: "Mark as checked in",
+    done: "Checked in successfully",
+    field: "registered_masterclass",
+    label: "the masterclass",
+  },
+  dinner: {
+    ready: "Eligible for the networking dinner",
+    already: "Already checked in for the networking dinner",
+    action: "Mark as checked in",
+    done: "Checked in successfully",
+    field: "registered_dinner",
+    label: "the networking dinner",
+  },
+};
 const names: Row = {
   home: "Home",
   exhibitors: "Exhibitors",
@@ -49,9 +104,12 @@ const names: Row = {
   delegates: "Delegates",
   members: "Exhibitors",
   companies: "Exhibitors",
+  sponsors: "Sponsors",
   registration: "Registration",
   food: "Food",
   gift: "Gifting",
+  masterclass: "Masterclass",
+  dinner: "Networking Dinner",
   networking: "Networking",
   engagement: "Engagement",
   analytics: "Analytics",
@@ -74,9 +132,12 @@ const icons: Row = {
   delegates: Users,
   members: Users,
   companies: Building2,
+  sponsors: Award,
   registration: CheckCircle2,
   food: Utensils,
   gift: Gift,
+  masterclass: GraduationCap,
+  dinner: Wine,
   networking: Contact,
   engagement: Calendar,
   analytics: BarChart3,
@@ -95,6 +156,10 @@ const blank: Row = {
   booth_number: "",
   sponsor_tier: "",
   company_id: null,
+  asli_member: false,
+  registered_event: true,
+  registered_masterclass: false,
+  registered_dinner: false,
   directory_opt_in: false,
   active: true,
 };
@@ -105,6 +170,8 @@ const blankCompany: Row = {
   website: "",
   linkedin_url: "",
   booth_number: "",
+  is_exhibitor: true,
+  is_sponsor: false,
   services: [],
 };
 function Brand() {
@@ -325,6 +392,14 @@ export default function App() {
                   <button onClick={() => setEmail(demo.sponsor)}>
                     Sponsor · {demo.sponsor}
                   </button>
+                  <button
+                    onClick={() => setEmail(demo.organising_committee)}
+                  >
+                    Organising Committee · {demo.organising_committee}
+                  </button>
+                  <button onClick={() => setEmail(demo.speaker)}>
+                    Speaker · {demo.speaker}
+                  </button>
                 </>
               )}
             </div>
@@ -360,15 +435,26 @@ function Workspace({
         "dashboard",
         "delegates",
         "companies",
+        "sponsors",
         "registration",
         "food",
         "gift",
+        "masterclass",
+        "dinner",
         "engagement",
         "analytics",
       ]
     : team
-      ? ["registration", "food", "gift"]
-      : ["home", "exhibitors", "scan", "contacts", "badge", "menu"];
+      ? ["registration", "food", "gift", "masterclass", "dinner"]
+      : [
+          "home",
+          "exhibitors",
+          "sponsors",
+          "scan",
+          "contacts",
+          "badge",
+          "menu",
+        ];
   return (
     <div className={"shell " + (team ? "team" : "attendee")}>
       <aside>
@@ -527,9 +613,13 @@ function ContentView(props: any) {
     return <Dashboard {...props} />;
   if (["participants", "delegates", "members", "directory"].includes(page))
     return <Participants {...props} />;
-  if (["companies", "exhibitors", "company"].includes(page))
+  if (["companies", "exhibitors", "sponsors", "company"].includes(page))
     return <Companies {...props} />;
-  if (["registration", "food", "gift", "scan"].includes(page))
+  if (
+    ["registration", "food", "gift", "masterclass", "dinner", "scan"].includes(
+      page,
+    )
+  )
     return <Scanner {...props} />;
   if (["contacts", "networking"].includes(page)) return <Contacts {...props} />;
   if (["badge", "profile"].includes(page)) return <Badge {...props} />;
@@ -544,7 +634,7 @@ function ContentView(props: any) {
           name.
         </p>
         <div className="counter-grid">
-          {["registration", "food", "gift"].map((n) => {
+          {["registration", "food", "gift", "masterclass", "dinner"].map((n) => {
             const Icon = icons[n];
             return (
               <button className="counter" key={n} onClick={() => go(n)}>
@@ -565,7 +655,7 @@ function ContentView(props: any) {
         <Heading title="Event information">
           <a
             className="primary"
-            href="https://annualconclave.asli.org.in/"
+            href="https://annualconclave.asli.org.in/schedule-2026/"
             target="_blank"
             rel="noreferrer"
           >
@@ -579,7 +669,7 @@ function ContentView(props: any) {
         </p>
         <iframe
           className="event-frame"
-          src="https://annualconclave.asli.org.in/"
+          src="https://annualconclave.asli.org.in/schedule-2026/"
           title="Official ASLI Ageing Fest Chennai website"
           referrerPolicy="no-referrer"
         />
@@ -656,6 +746,16 @@ function Dashboard({ page, run, go }: any) {
       data.gift,
       `${Math.max(0, data.eligible - data.gift)} active entitlements remaining`,
     ],
+    [
+      "Masterclass",
+      data.masterclass_checked_in,
+      `${data.masterclass_registered} registered`,
+    ],
+    [
+      "Networking dinner",
+      data.dinner_checked_in,
+      `${data.dinner_registered} registered`,
+    ],
   ];
   return (
     <>
@@ -690,20 +790,28 @@ function Dashboard({ page, run, go }: any) {
             <span className="chip">{data.total} registered</span>
           </div>
           {[
-            ["Registration", data.checked_in],
-            ["Food", data.food],
-            ["Gifting", data.gift],
-          ].map(([name, value]) => (
+            ["Registration", data.checked_in, data.event_registered],
+            ["Food", data.food, data.eligible],
+            ["Gifting", data.gift, data.eligible],
+            [
+              "Masterclass",
+              data.masterclass_checked_in,
+              data.masterclass_registered,
+            ],
+            ["Networking dinner", data.dinner_checked_in, data.dinner_registered],
+          ].map(([name, value, denom]) => (
             <div className="bar-row" key={name as string}>
               <span>{name}</span>
               <div className="bar">
                 <i
                   style={{
-                    width: `${data.total ? (Number(value) / data.total) * 100 : 0}%`,
+                    width: `${denom ? (Number(value) / Number(denom)) * 100 : 0}%`,
                   }}
                 />
               </div>
-              <b>{value}</b>
+              <b>
+                {value} / {denom}
+              </b>
             </div>
           ))}
           <div
@@ -937,6 +1045,10 @@ function PersonForm({ p, companies, save, close, self = false, busy }: any) {
                   <option value="delegate">Delegate</option>
                   <option value="exhibitor">Exhibitor</option>
                   <option value="sponsor">Sponsor</option>
+                  <option value="organising_committee">
+                    Organising Committee
+                  </option>
+                  <option value="speaker">Speaker</option>
                 </select>
               </label>
               <label>
@@ -977,6 +1089,33 @@ function PersonForm({ p, companies, save, close, self = false, busy }: any) {
                 />
                 Active participant
               </label>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={draft.asli_member}
+                  onChange={(e) =>
+                    setDraft({ ...draft, asli_member: e.target.checked })
+                  }
+                />
+                ASLI Member
+              </label>
+              <span className="full section-label">Registered for</span>
+              {[
+                ["registered_event", "Main event"],
+                ["registered_masterclass", "Masterclass"],
+                ["registered_dinner", "Networking dinner"],
+              ].map(([k, label]) => (
+                <label className="check-label" key={k}>
+                  <input
+                    type="checkbox"
+                    checked={draft[k]}
+                    onChange={(e) =>
+                      setDraft({ ...draft, [k]: e.target.checked })
+                    }
+                  />
+                  {label}
+                </label>
+              ))}
             </>
           )}
           <label className="check-label full">
@@ -1065,9 +1204,33 @@ function PersonDetail({
           <p>{current.organisation}</p>
         </div>
       </div>
-      <span className="chip">{current.participant_type}</span>
+      <span className="chip">
+        {ROLE_LABELS[current.participant_type] || current.participant_type}
+      </span>
       {current.sponsor_tier && (
         <span className="chip gold">{current.sponsor_tier} Sponsor</span>
+      )}
+      {typeof current.asli_member === "boolean" && (
+        <span className={"chip " + (current.asli_member ? "" : "gray")}>
+          {current.asli_member ? "ASLI Member" : "Non ASLI Member"}
+        </span>
+      )}
+      {["admin", "operations"].includes(me.role) && (
+        <div style={{ margin: "10px 0" }}>
+          {[
+            ["registered_event", "Event"],
+            ["registered_masterclass", "Masterclass"],
+            ["registered_dinner", "Dinner"],
+          ].map(([k, label]) => (
+            <span
+              key={k}
+              className={"chip " + (current[k] ? "" : "gray")}
+              style={{ marginRight: 6 }}
+            >
+              {label}: {current[k] ? "Registered" : "Not registered"}
+            </span>
+          ))}
+        </div>
       )}
       <div className="profile-info">
         {current.email && (
@@ -1090,7 +1253,7 @@ function PersonDetail({
         )}
         {!current.email &&
           !current.phone &&
-          ["delegate", "exhibitor", "sponsor"].includes(me.role) &&
+          PARTICIPANT_ROLES.includes(me.role) &&
           current.id !== me.id && (
             <p className="muted">
               Contact details are shared once your connection request is
@@ -1101,7 +1264,7 @@ function PersonDetail({
       {qr && (
         <img className="qr" src={qr} alt="Permanent participant QR code" />
       )}
-      {["delegate", "exhibitor", "sponsor"].includes(me.role) &&
+      {PARTICIPANT_ROLES.includes(me.role) &&
         current.id !== me.id && (
           <button
             className="primary wide"
@@ -1222,6 +1385,8 @@ function Participants({ page, run, me, admin, setNotice }: any) {
               <option value="delegate">Delegates</option>
               <option value="exhibitor">Exhibitors</option>
               <option value="sponsor">Sponsors</option>
+              <option value="organising_committee">Organising Committee</option>
+              <option value="speaker">Speakers</option>
             </select>
             <select
               aria-label="Company"
@@ -1305,8 +1470,9 @@ function Participants({ page, run, me, admin, setNotice }: any) {
                           : "")
                       }
                     >
-                      {p.participant_type}
+                      {ROLE_LABELS[p.participant_type] || p.participant_type}
                     </span>
+                    {p.asli_member && <span className="chip">ASLI</span>}
                     {!p.active && <span className="chip gray">Inactive</span>}
                   </td>
                   <td>
@@ -1599,6 +1765,28 @@ function CompanyForm({ company, save, close }: any) {
         }}
       >
         {err && <div className="error">{err}</div>}
+        <div className="form-grid">
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={draft.is_exhibitor}
+              onChange={(e) =>
+                setDraft({ ...draft, is_exhibitor: e.target.checked })
+              }
+            />
+            Exhibitor
+          </label>
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={draft.is_sponsor}
+              onChange={(e) =>
+                setDraft({ ...draft, is_sponsor: e.target.checked })
+              }
+            />
+            Sponsor
+          </label>
+        </div>
         {[
           ["company_name", "Company name"],
           ["description", "Description"],
@@ -1702,15 +1890,21 @@ function CompanyForm({ company, save, close }: any) {
   );
 }
 function Companies({ page, me, run, admin }: any) {
+  const sponsorMode = page === "sponsors";
+  const filterKey = sponsorMode ? "is_sponsor" : "is_exhibitor";
   const [memberEdit, setMemberEdit] = useState<Row | null>(null),
     [memberDelete, setMemberDelete] = useState<Row | null>(null);
-  const [companies, load] = useLoad("/companies", run),
+  const [allCompanies, load] = useLoad("/companies", run),
     [q, setQ] = useState(""),
     [tag, setTag] = useState(""),
     [detail, setDetail] = useState<Row | null>(null),
     [person, setPerson] = useState<Row | null>(null),
     [edit, setEdit] = useState<Row | null>(null),
     [deleting, setDeleting] = useState<Row | null>(null);
+  const companies =
+    page === "company"
+      ? allCompanies
+      : allCompanies?.filter((c: Row) => c[filterKey]);
   useEffect(() => {
     if (page === "company" && me.company_id)
       api("/companies/" + me.company_id).then(setDetail);
@@ -1722,17 +1916,25 @@ function Companies({ page, me, run, admin }: any) {
       <Heading
         title={
           page === "companies"
-            ? "Exhibitor companies"
+            ? sponsorMode
+              ? "Sponsor companies"
+              : "Exhibitor companies"
             : page === "company"
               ? "Your company"
-              : "Discover the exhibitors"
+              : sponsorMode
+                ? "Meet our sponsors"
+                : "Discover the exhibitors"
         }
-        eyebrow="IDEAS. EXPERTISE. OPPORTUNITY."
+        eyebrow={
+          sponsorMode ? "PARTNERS MAKING IT POSSIBLE" : "IDEAS. EXPERTISE. OPPORTUNITY."
+        }
       >
         {admin && (
           <button
             className="primary"
-            onClick={() => setEdit({ ...blankCompany })}
+            onClick={() =>
+              setEdit({ ...blankCompany, is_sponsor: sponsorMode })
+            }
           >
             <Plus size={17} />
             Add company
@@ -1787,7 +1989,11 @@ function Companies({ page, me, run, admin }: any) {
           ))}
       </div>
       {companies?.length === 0 && (
-        <div className="empty">Exhibitor companies will appear here.</div>
+        <div className="empty">
+          {sponsorMode
+            ? "Sponsor companies will appear here."
+            : "Exhibitor companies will appear here."}
+        </div>
       )}
       {detail && !person && !edit && !memberEdit && !memberDelete && (
         <Modal title={detail.company_name} close={() => setDetail(null)}>
@@ -1980,7 +2186,7 @@ function Companies({ page, me, run, admin }: any) {
   );
 }
 function Contacts({ me, run }: any) {
-  const isAttendee = ["delegate", "exhibitor", "sponsor"].includes(me.role);
+  const isAttendee = PARTICIPANT_ROLES.includes(me.role);
   const [company, setCompany] = useState(false),
     [q, setQ] = useState(""),
     [person, setPerson] = useState<Row | null>(null),
@@ -2135,7 +2341,12 @@ function Badge({ me, setMe, run, page }: any) {
           <Brand />
         </div>
         <div className="badge-body">
-          <span className="chip gold">{me.role.toUpperCase()}</span>
+          <span className="chip gold">
+            {(ROLE_LABELS[me.role] || me.role).toUpperCase()}
+          </span>{" "}
+          <span className="chip">
+            {me.profile.asli_member ? "ASLI Member" : "Non ASLI Member"}
+          </span>
           <div style={{ marginTop: 20 }}>
             <Avatar p={me.profile} large />
           </div>
@@ -2172,7 +2383,11 @@ function Badge({ me, setMe, run, page }: any) {
         <div style={{ textAlign: "center", marginTop: 20 }}>
           <button
             className="text-btn"
-            onClick={() => run(() => downloadBadge(me.profile, me.role, qr))}
+            onClick={() =>
+              run(() =>
+                downloadBadge(me.profile, ROLE_LABELS[me.role] || me.role, qr),
+              )
+            }
           >
             Download ID card <Download size={16} />
           </button>
@@ -2335,7 +2550,7 @@ function Scanner({ page, run, me, go }: any) {
       const c = person.collections?.find((x: Row) => x.purpose === purpose);
       setStatus(
         c
-          ? `${purpose === "registration" ? "Already checked in" : purpose === "food" ? "Meal already collected" : "Gift already collected"} · ${new Date(c.created_at).toLocaleString()}`
+          ? `${PURPOSE_META[purpose]?.already} · ${new Date(c.created_at).toLocaleString()}`
           : "",
       );
     } catch (e) {
@@ -2387,7 +2602,7 @@ function Scanner({ page, run, me, go }: any) {
         purpose,
       });
       setStatus(
-        `${r.already_processed ? (purpose === "registration" ? "Already checked in" : purpose === "food" ? "Meal already collected" : "Gift already collected") : purpose === "registration" ? "Checked in successfully" : "Collection recorded"} · ${new Date(r.created_at).toLocaleString()}`,
+        `${r.already_processed ? PURPOSE_META[purpose]?.already : PURPOSE_META[purpose]?.done} · ${new Date(r.created_at).toLocaleString()}`,
       );
     } catch (e) {
       setCamError((e as Error).message);
@@ -2510,23 +2725,20 @@ function Scanner({ page, run, me, go }: any) {
                     <CheckCircle2 size={20} />
                     {status}
                   </div>
+                ) : PURPOSE_META[purpose]?.field && !p[PURPOSE_META[purpose].field] ? (
+                  <div role="alert" className="error">
+                    {p.first_name} {p.last_name} is not registered for{" "}
+                    {PURPOSE_META[purpose].label}.
+                  </div>
                 ) : (
                   <>
-                    <p>
-                      {purpose === "registration"
-                        ? "Ready to check in"
-                        : purpose === "food"
-                          ? "Eligible for primary meal"
-                          : "Eligible for gift"}
-                    </p>
+                    <p>{PURPOSE_META[purpose]?.ready}</p>
                     <button
                       className="primary wide"
                       disabled={busy}
                       onClick={collect}
                     >
-                      {purpose === "registration"
-                        ? "Mark as checked in"
-                        : "Mark as Collected"}
+                      {PURPOSE_META[purpose]?.action}
                     </button>
                   </>
                 )}
@@ -2565,7 +2777,7 @@ function Scanner({ page, run, me, go }: any) {
                 );
                 setStatus(
                   c
-                    ? `${purpose === "registration" ? "Already checked in" : purpose === "food" ? "Meal already collected" : "Gift already collected"} · ${new Date(c.created_at).toLocaleString()}`
+                    ? `${PURPOSE_META[purpose]?.already} · ${new Date(c.created_at).toLocaleString()}`
                     : "",
                 );
               }}
@@ -2818,7 +3030,7 @@ function EngagementPanel({ run, admin = false, compact = false }: any) {
                   <input
                     name="external_url"
                     type="url"
-                    defaultValue="https://annualconclave.asli.org.in/"
+                    defaultValue="https://annualconclave.asli.org.in/schedule-2026/"
                   />
                 </label>
               </>

@@ -344,6 +344,63 @@ def test_declined_request_can_be_re_requested(env):
     assert r["status"] == "pending" and not r["already_requested"]
 
 
+def test_registration_gate_blocks_and_admin_can_override(env):
+    admin = client()
+    p = person(admin, "isha@asli-event.test")
+    assert p["registered_dinner"] is False
+    r = admin.post("/api/scans", json={"qr_id": p["qr_id"], "scan_type": "dinner"})
+    assert r.status_code == 403 and "dinner" in r.json()["detail"].lower()
+    assert (
+        admin.post(
+            "/api/collections",
+            json={"participant_id": p["id"], "purpose": "dinner"},
+        ).status_code
+        == 403
+    )
+    p["registered_dinner"] = True
+    assert admin.put("/api/participants/" + p["id"], json=p).status_code == 200
+    assert (
+        admin.post(
+            "/api/scans", json={"qr_id": p["qr_id"], "scan_type": "dinner"}
+        ).status_code
+        == 200
+    )
+    assert (
+        admin.post(
+            "/api/collections",
+            json={"participant_id": p["id"], "purpose": "dinner"},
+        ).status_code
+        == 200
+    )
+
+
+def test_organising_committee_and_speaker_roles(env):
+    for role, email in [
+        ("organising_committee", "omar@asli-event.test"),
+        ("speaker", "leela@asli-event.test"),
+    ]:
+        u = client(email, "", False)
+        me = u.get("/api/auth/me").json()
+        assert me["role"] == role
+        assert u.get("/api/participants").status_code == 200
+        assert (
+            u.post(
+                "/api/scans",
+                json={"qr_id": "participant:x", "scan_type": "networking"},
+            ).status_code
+            == 404
+        )
+
+
+def test_company_exhibitor_sponsor_flags(env):
+    admin = client()
+    companies = admin.get("/api/companies").json()
+    evergrove = next(c for c in companies if c["company_name"] == "Evergrove Living")
+    assert evergrove["is_exhibitor"] is True and evergrove["is_sponsor"] is True
+    carebridge = next(c for c in companies if c["company_name"] == "Carebridge Health")
+    assert carebridge["is_exhibitor"] is True and carebridge["is_sponsor"] is False
+
+
 def test_company_crud_tags_and_validation(env):
     c = client()
     r = c.post(
