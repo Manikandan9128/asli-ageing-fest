@@ -5,7 +5,8 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV API_INTERNAL_URL=http://backend:8000
+ARG API_INTERNAL_URL=http://backend:8000
+ENV API_INTERNAL_URL=${API_INTERNAL_URL}
 RUN pnpm build
 FROM node:22-alpine
 WORKDIR /app

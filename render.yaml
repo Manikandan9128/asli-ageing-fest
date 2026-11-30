@@ -1,0 +1,35 @@
+databases:
+  - name: asli-db
+    plan: free
+    databaseName: asli
+    user: asli
+services:
+  - type: web
+    name: asli-fest-api
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerCommand: sh -c "alembic upgrade head && python -m app.seed; uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*'"
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: {name: asli-db, property: connectionString}
+      - {key: UPLOAD_DIR, value: /data/uploads}
+      - {key: DEMO_MODE, value: "true"}
+      - {key: COOKIE_SECURE, value: "true"}
+      - {key: APP_ORIGIN, value: "https://asli-fest.onrender.com"}
+      - {key: ADMIN_EMAIL, value: admin@asli-event.test}
+      - {key: ADMIN_PASSWORD, value: admin123}
+      - {key: OPS_EMAIL, value: operations@asli-event.test}
+      - {key: OPS_PASSWORD, value: operations123}
+      - {key: OPS2_EMAIL, value: operations2@asli-event.test}
+      - {key: OPS2_PASSWORD, value: operations123}
+  - type: web
+    name: asli-fest
+    runtime: docker
+    plan: free
+    rootDir: frontend
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - {key: API_INTERNAL_URL, value: "https://asli-fest-api.onrender.com"}
